@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mot-tracker-service
+  labels:
+    app: mot-tracker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: mot-tracker
+  template:
+    metadata:
+      labels:
+        app: mot-tracker
+    spec:
+      containers:
+        - name: mot-tracker
+          image: us-central1-docker.pkg.dev/track-app-516315/mot-platform/mot-tracker-service:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: GCP_PROJECT_ID
+              value: "track-app-516315"
+            - name: REDIS_HOST
+              value: "redis-service"
+            - name: ENABLE_PUBSUB
+              value: "false"
+            - name: ENABLE_TRITON
+              value: "false"
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mot-tracker-lb
+spec:
+  type: LoadBalancer
+  selector:
+    app: mot-tracker
+  ports:
+    - port: 80
+      targetPort: 8080

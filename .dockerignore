@@ -1,0 +1,7 @@
+.venv/
+edge_data/
+__pycache__/
+*.pyc
+.git/
+*.db
+.gcloud_isolated/

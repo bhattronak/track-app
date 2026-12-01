@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VANGUARD // Multi-Camera Spatial Intelligence &amp; MOT Pipeline</title>
+  <link rel="stylesheet" href="styles.css?v=6" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+</head>
+<body>
+  <div class="workbench">
+    <!-- Top System Bar (44px, Flush, High-Density) -->
+    <header class="sysbar">
+      <div class="sysbar-left">
+        <div class="sys-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M1 4V1H4M12 1H15V4M15 12V15H12M4 15H1V12" stroke="#FAFAFA" stroke-width="1.5"/>
+            <rect x="5" y="5" width="6" height="6" fill="#10B981"/>
+          </svg>
+        </div>
+        <div class="sys-breadcrumb">
+          <span class="crumb-org">VANGUARD MOT</span>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-proj">track-app-516315</span>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-env">PLANT-01</span>
+        </div>
+      </div>
+
+      <!-- Center Segmented Workspace Switcher -->
+      <nav class="view-segmented" role="tablist" aria-label="Workspace Views">
+        <button class="seg-btn active" data-view="grid" id="btnViewGrid">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="1.5" width="5" height="5"/><rect x="9.5" y="1.5" width="5" height="5"/><rect x="1.5" y="9.5" width="5" height="5"/><rect x="9.5" y="9.5" width="5" height="5"/></svg>
+          Matrix [4&times;]
+        </button>
+        <button class="seg-btn" data-view="single" id="btnViewSingle">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="13" height="11"/><circle cx="8" cy="8" r="2"/></svg>
+          Optical Feed
+        </button>
+        <button class="seg-btn" data-view="architecture" id="btnViewArchitecture">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="6" width="4" height="4"/><rect x="11" y="2" width="4" height="4"/><rect x="11" y="10" width="4" height="4"/><path d="M5 8H8M8 8V4H11M8 8V12H11"/></svg>
+          Pipeline DAG
+        </button>
+        <button class="seg-btn" data-view="benchmarks" id="btnViewBenchmarks">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 13.5H14M4 11V7M8 11V3M12 11V5.5"/></svg>
+          Tracker Spec
+        </button>
+      </nav>
+
+      <!-- Right System Status Indicators -->
+      <div class="sysbar-right">
+        <div class="sys-telemetry-item" id="detectorStatus" title="Object Detection Engine">
+          <span class="led led-amber" id="detectorLed"></span>
+          <span class="mono-label" id="statusText">INIT DETECTOR</span>
+        </div>
+        <div class="sys-divider"></div>
+        <div class="sys-telemetry-item" id="backendStatusPill" title="Redis State &amp; FastAPI Ingestion">
+          <span class="led" id="redisDot"></span>
+          <span class="mono-label" id="backendStatusText">REDIS: --</span>
+        </div>
+        <div class="sys-divider"></div>
+        <span class="sys-clock" id="sysClockUtc">00:00:00 UTC</span>
+      </div>
+    </header>
+
+    <!-- 3-Pane Flush Mission Control Workspace -->
+    <div class="panes">
+      <!-- LEFT PANE: Feeds, Tracker Selection, Parameters, Class Filter -->
+      <aside class="pane-left">
+        <!-- Section: Camera Feeds -->
+        <div class="pane-section">
+          <div class="sec-head">
+            <span class="sec-title">OPTICAL STREAMS</span>
+            <span class="sec-meta">4 ONLINE</span>
+          </div>
+          <div class="stream-list" id="cameraNavList"></div>
+          <div class="stream-io-bar">
+            <button type="button" class="btn-ghost btn-rtsp-trigger" id="btnOpenRtspModal" title="Connect up to 4 phones via RTSP">
+              RTSP [4&times;]
+            </button>
+            <button type="button" class="btn-ghost" id="btnEnableWebcam" title="Bind live webcam to active stream">
+              Webcam
+            </button>
+            <button type="button" class="btn-ghost" id="btnUploadVideo" title="Load MP4/WebM onto active stream">
+              MP4
+            </button>
+            <button type="button" class="btn-ghost" id="btnResetStreamSource" title="Restore synthetic stream">
+              Synth
+            </button>
+            <input type="file" id="videoFileInput" accept="video/*" hidden />
+          </div>
+        </div>
+
+        <!-- Section: Association Engine -->
+        <div class="pane-section">
+          <div class="sec-head">
+            <span class="sec-title">ASSOCIATION ENGINE</span>
+            <span class="sec-meta mono-accent" id="activeTrackerBadge">BYTETRACK</span>
+          </div>
+          <div class="algo-tabs" role="radiogroup" aria-label="Tracking Algorithm">
+            <button type="button" class="algo-tab active" data-tracker="bytetrack">ByteTrack</button>
+            <button type="button" class="algo-tab" data-tracker="deepsort">DeepSORT</button>
+            <button type="button" class="algo-tab" data-tracker="sort">SORT</button>
+          </div>
+          <div class="algo-micro-spec" id="algoMicroSpec">
+            Two-stage Kalman IoU association retaining low-score occluded detections (<code>[τ_low, τ_high)</code>). Zero Re-ID CNN latency.
+          </div>
+        </div>
+
+        <!-- Section: Hyperparameters & FPS -->
+        <div class="pane-section">
+          <div class="sec-head">
+            <span class="sec-title">HYPERPARAMETERS</span>
+            <button type="button" class="text-action" id="btnResetDefaults">DEFAULT</button>
+          </div>
+
+          <div class="param-row">
+            <div class="param-top">
+              <label for="sliderHighThresh">Primary Gate <code>τ_high</code></label>
+              <output id="valHighThresh">0.50</output>
+            </div>
+            <input type="range" id="sliderHighThresh" min="0.15" max="0.90" step="0.05" value="0.50" />
+          </div>
+
+          <div class="param-row" id="lowThreshGroup">
+            <div class="param-top">
+              <label for="sliderLowThresh">Recovery Gate <code>τ_low</code></label>
+              <output id="valLowThresh">0.15</output>
+            </div>
+            <input type="range" id="sliderLowThresh" min="0.05" max="0.45" step="0.05" value="0.15" />
+          </div>
+
+          <div class="param-row">
+            <div class="param-top">
+              <label for="sliderIouThresh">Spatial IoU Threshold</label>
+              <output id="valIouThresh">0.25</output>
+            </div>
+            <input type="range" id="sliderIouThresh" min="0.10" max="0.70" step="0.05" value="0.25" />
+          </div>
+
+          <div class="param-row">
+            <div class="param-top">
+              <label for="sliderMaxAge">Kalman Coast Horizon</label>
+              <output id="valMaxAge">30f</output>
+            </div>
+            <input type="range" id="sliderMaxAge" min="5" max="90" step="5" value="30" />
+          </div>
+
+          <div class="param-row">
+            <div class="param-top">
+              <label for="sliderTargetFps">Sampling Framerate</label>
+              <output id="valTargetFps">20 Hz</output>
+            </div>
+            <input type="range" id="sliderTargetFps" min="1" max="60" step="1" value="20" />
+            <div class="fps-bar">
+              <button type="button" class="fps-step" data-fps="5">5 Hz</button>
+              <button type="button" class="fps-step" data-fps="15">15 Hz</button>
+              <button type="button" class="fps-step active" data-fps="20">20 Hz</button>
+              <button type="button" class="fps-step" data-fps="30">30 Hz</button>
+              <button type="button" class="fps-step" data-fps="60">60 Hz</button>
+            </div>
+          </div>
+
+          <div class="param-switches">
+            <label class="clean-toggle">
+              <span>Trajectory Vectors</span>
+              <input type="checkbox" id="chkShowTrails" checked />
+              <span class="toggle-track"></span>
+            </label>
+            <label class="clean-toggle">
+              <span>2nd-Stage Low-Score Overlay</span>
+              <input type="checkbox" id="chkShowLowBoxes" checked />
+              <span class="toggle-track"></span>
+            </label>
+            <label class="clean-toggle">
+              <span>Unmatched Kalman Predictions</span>
+              <input type="checkbox" id="chkShowKalman" />
+              <span class="toggle-track"></span>
+            </label>
+            <label class="clean-toggle">
+              <span>Live Redis &amp; SQLite Telemetry</span>
+              <input type="checkbox" id="chkBackendSync" checked />
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Section: Object Taxonomy Filter -->
+        <div class="pane-section pane-section-grow">
+          <div class="sec-head">
+            <span class="sec-title">CLASS TAXONOMY</span>
+            <div class="sec-actions">
+              <button type="button" class="text-action" id="btnSelectAllClasses">ALL</button>
+              <span class="sep-dot">&middot;</span>
+              <button type="button" class="text-action" id="btnSelectCoreClasses">CORE</button>
+              <span class="sep-dot">&middot;</span>
+              <button type="button" class="text-action" id="btnClearClasses">NONE</button>
+            </div>
+          </div>
+          <div class="taxonomy-list" id="classChipsContainer"></div>
+        </div>
+      </aside>
+
+      <!-- CENTER PANE: Viewport Matrix / Single Optical Feed / Interactive Architecture DAG / Spec -->
+      <main class="pane-center">
+        <video id="cam4Video" playsinline muted loop style="display:none;"></video>
+
+        <!-- Sub-Toolbar -->
+        <div class="stage-bar">
+          <div class="stage-bar-left">
+            <button type="button" class="btn-stage" id="btnBackToGrid" style="display:none;">&larr; Matrix</button>
+            <span class="stage-context" id="stageContextTitle">MULTI-STREAM MATRIX // 4 ACTIVE FEEDS</span>
+          </div>
+          <div class="stage-bar-right">
+            <button type="button" class="btn-stage" id="btnTriggerAllCrossings">Inject Occlusion Event</button>
+            <button type="button" class="btn-stage" id="btnSnapshotToGcs">Capture &rarr; GCS</button>
+            <button type="button" class="btn-stage" id="btnResetAllTrackers">Purge Track IDs</button>
+            <button type="button" class="btn-stage btn-stage-primary" id="btnTogglePlayAll">PAUSE</button>
+          </div>
+        </div>
+
+        <!-- VIEW 1: 2x2 CAMERA MATRIX (Flush Hairline Grid) -->
+        <div id="viewGridContainer" class="matrix-stage">
+          <div class="matrix-grid" id="cameraGrid2x2">
+            <div class="feed-cell" data-cam-id="cam-01">
+              <div class="feed-hud-top">
+                <div class="hud-id">
+                  <span class="rec-dot"></span>
+                  <span>CAM-01 // NORTH-GATE</span>
+                  <span class="hud-dim" id="src-tag-cam-01">10.42.1.101</span>
+                </div>
+                <div class="hud-right">
+                  <span class="hud-count" id="stat-cam-01">0 TRK</span>
+                  <span class="hud-expand">EXPAND &#x2197;</span>
+                </div>
+              </div>
+              <canvas id="canvas-cam-01" width="640" height="360"></canvas>
+            </div>
+
+            <div class="feed-cell" data-cam-id="cam-02">
+              <div class="feed-hud-top">
+                <div class="hud-id">
+                  <span class="rec-dot"></span>
+                  <span>CAM-02 // ASSEMBLY-LINE-B</span>
+                  <span class="hud-dim" id="src-tag-cam-02">10.42.1.102</span>
+                </div>
+                <div class="hud-right">
+                  <span class="hud-count" id="stat-cam-02">0 TRK</span>
+                  <span class="hud-expand">EXPAND &#x2197;</span>
+                </div>
+              </div>
+              <canvas id="canvas-cam-02" width="640" height="360"></canvas>
+            </div>
+
+            <div class="feed-cell" data-cam-id="cam-03">
+              <div class="feed-hud-top">
+                <div class="hud-id">
+                  <span class="rec-dot"></span>
+                  <span>CAM-03 // LOGISTICS-BAY-04</span>
+                  <span class="hud-dim" id="src-tag-cam-03">10.42.1.103</span>
+                </div>
+                <div class="hud-right">
+                  <span class="hud-count" id="stat-cam-03">0 TRK</span>
+                  <span class="hud-expand">EXPAND &#x2197;</span>
+                </div>
+              </div>
+              <canvas id="canvas-cam-03" width="640" height="360"></canvas>
+            </div>
+
+            <div class="feed-cell" data-cam-id="cam-04">
+              <div class="feed-hud-top">
+                <div class="hud-id">
+                  <span class="rec-dot"></span>
+                  <span>CAM-04 // OPTICAL-QC-BENCH</span>
+                  <span class="hud-dim" id="src-tag-cam-04">SYNTHETIC</span>
+                </div>
+                <div class="hud-right">
+                  <span class="hud-count" id="stat-cam-04">0 TRK</span>
+                  <span class="hud-expand">EXPAND &#x2197;</span>
+                </div>
+              </div>
+              <canvas id="canvas-cam-04" width="640" height="360"></canvas>
+            </div>
+          </div>
+
+          <div class="stage-footer">
+            <div class="legend-strip">
+              <span class="leg-item"><i class="leg-box leg-high"></i>CONFIRMED (D_high)</span>
+              <span class="leg-item"><i class="leg-box leg-low"></i>OCCLUSION RECOVERY (D_low)</span>
+              <span class="leg-item"><i class="leg-box leg-kalman"></i>KALMAN PREDICTION</span>
+              <span class="leg-item"><i class="leg-line"></i>KINEMATIC VECTOR</span>
+            </div>
+            <span class="stage-meta-right" id="matrixFooterMeta">TRACKER: BYTETRACK &middot; GATE: 0.50 / 0.15</span>
+          </div>
+        </div>
+
+        <!-- VIEW 2: SINGLE CAMERA HIGH-RES VIEWPORT -->
+        <div id="viewSingleContainer" class="single-stage" style="display:none;">
+          <div class="single-canvas-frame">
+            <canvas id="singleFocusCanvas" width="1280" height="720"></canvas>
+          </div>
+          <div class="stage-footer">
+            <div class="legend-strip">
+              <span class="leg-item"><i class="leg-box leg-high"></i>CONFIRMED (D_high)</span>
+              <span class="leg-item"><i class="leg-box leg-low"></i>OCCLUSION RECOVERY (D_low)</span>
+              <span class="leg-item"><i class="leg-box leg-kalman"></i>KALMAN PREDICTION</span>
+            </div>
+            <div class="single-quick-Select" id="singleQuickSwitch"></div>
+          </div>
+        </div>
+
+        <!-- VIEW 3: INTERACTIVE SYSTEM ARCHITECTURE DAG & PIPELINE CONSOLE -->
+        <div id="viewArchContainer" class="dag-stage" style="display:none;">
+          <div class="dag-canvas-area">
+            <div class="dag-header-row">
+              <div>
+                <h2 class="dag-heading">End-to-End Plant Vision &amp; Retraining Topology</h2>
+                <p class="dag-sub">Project <code>track-app-516315</code> &middot; Account <code>bhattronak14@gmail.com</code> &middot; Configured for ₹0 Always-Free Quotas</p>
+              </div>
+              <div class="dag-actions">
+                <button type="button" class="btn-stage" id="btnRefreshArch">Sync Telemetry</button>
+                <button type="button" class="btn-stage" id="btnArchUploadSample">Ingest Frame &rarr; GCS</button>
+                <button type="button" class="btn-stage btn-stage-primary" id="btnFlushBigQuery">Batch Load &rarr; BigQuery</button>
+              </div>
+            </div>
+
+            <!-- Structured 5-Column Topology Matching the Uploaded Diagram -->
+            <div class="topology-columns">
+              <!-- Col 1: Plant Edge -->
+              <div class="topo-col">
+                <div class="topo-col-label">01 // PLANT EDGE</div>
+                <div class="topo-node active-node" data-node="edge_sqlite">
+                  <div class="node-top">
+                    <span class="node-code">EDGE-BUF</span>
+                    <span class="node-state state-live">LIVE</span>
+                  </div>
+                  <div class="node-name">OpenCV FPS + SQLite</div>
+                  <div class="node-kv" id="dagSqliteKv">0 buffered</div>
+                </div>
+                <div class="topo-connector">&darr; Cloud VPN</div>
+                <div class="topo-node" data-node="edge_sqlite">
+                  <div class="node-top">
+                    <span class="node-code">SYNC-GW</span>
+                    <span class="node-state state-live">ACTIVE</span>
+                  </div>
+                  <div class="node-name">Bytes + Event JSON</div>
+                  <div class="node-kv">4 IP Streams</div>
+                </div>
+              </div>
+
+              <!-- Col 2: GCP Ingestion -->
+              <div class="topo-col">
+                <div class="topo-col-label">02 // GCP INGESTION</div>
+                <div class="topo-node" data-node="gcs_storage">
+                  <div class="node-top">
+                    <span class="node-code">GCS-RAW</span>
+                    <span class="node-state" id="dagGcsBadge">INIT</span>
+                  </div>
+                  <div class="node-name">Raw Frames Bucket</div>
+                  <div class="node-kv" id="dagGcsKv">gs://...-plant-frames</div>
+                </div>
+                <div class="topo-connector">&darr; Event JSON</div>
+                <div class="topo-node" data-node="pubsub">
+                  <div class="node-top">
+                    <span class="node-code">PUB-SUB IN</span>
+                    <span class="node-state state-live">ORDERED</span>
+                  </div>
+                  <div class="node-name">mot-events-in</div>
+                  <div class="node-kv" id="dagPubsubInKv">0 events</div>
+                </div>
+              </div>
+
+              <!-- Col 3: GKE Processing -->
+              <div class="topo-col">
+                <div class="topo-col-label">03 // GKE CORE CLUSTER</div>
+                <div class="topo-node" data-node="redis">
+                  <div class="node-top">
+                    <span class="node-code">REDIS-6379</span>
+                    <span class="node-state" id="dagRedisBadge">LIVE</span>
+                  </div>
+                  <div class="node-name">State Store (R/W)</div>
+                  <div class="node-kv" id="dagRedisKv">0 writes</div>
+                </div>
+                <div class="topo-node" data-node="tracker_core">
+                  <div class="node-top">
+                    <span class="node-code">MOT-CORE</span>
+                    <span class="node-state state-live">STATELESS</span>
+                  </div>
+                  <div class="node-name">ByteTrack / DeepSORT</div>
+                  <div class="node-kv">Triton Adapter: Opt</div>
+                </div>
+                <div class="topo-node" data-node="vector_db">
+                  <div class="node-top">
+                    <span class="node-code">VEC-INDEX</span>
+                    <span class="node-state state-live">LIVE</span>
+                  </div>
+                  <div class="node-name">Cosine Vector DB</div>
+                  <div class="node-kv" id="dagVecKv">0 vectors</div>
+                </div>
+              </div>
+
+              <!-- Col 4: Outputs -->
+              <div class="topo-col">
+                <div class="topo-col-label">04 // OUTPUTS &amp; LAKE</div>
+                <div class="topo-node" data-node="pubsub">
+                  <div class="node-top">
+                    <span class="node-code">PUB-SUB OUT</span>
+                    <span class="node-state state-live">LIVE</span>
+                  </div>
+                  <div class="node-name">mot-results-out</div>
+                  <div class="node-kv" id="dagPubsubOutKv">0 results</div>
+                </div>
+                <div class="topo-node" data-node="bigquery">
+                  <div class="node-top">
+                    <span class="node-code">BQ-LAKE</span>
+                    <span class="node-state" id="dagBqBadge">BATCH ₹0</span>
+                  </div>
+                  <div class="node-name">BigQuery Datalake</div>
+                  <div class="node-kv" id="dagBqKv">mot_datalake.tracking_events</div>
+                </div>
+                <button type="button" class="btn-node-exec" id="btnArchFlushBq">Flush Queue &rarr; BQ</button>
+              </div>
+
+              <!-- Col 5: Retraining & MLOps -->
+              <div class="topo-col">
+                <div class="topo-col-label">05 // RETRAIN &amp; MLOPS</div>
+                <div class="topo-node" data-node="dataflow">
+                  <div class="node-top">
+                    <span class="node-code">BEAM-ETL</span>
+                    <span class="node-state state-live">READY</span>
+                  </div>
+                  <div class="node-name">Dataflow &rarr; Class GCS</div>
+                  <div class="node-kv" id="dagDataflowKv">Partition by class</div>
+                </div>
+                <button type="button" class="btn-node-exec" id="btnRunDataflow">Execute Dataflow</button>
+
+                <div class="topo-node" data-node="mlflow">
+                  <div class="node-top">
+                    <span class="node-code">MLFLOW-AR</span>
+                    <span class="node-state state-live">DOCKER</span>
+                  </div>
+                  <div class="node-name">MLflow + Artifact Reg</div>
+                  <div class="node-kv" id="dagArtifactKv">mot-platform:latest</div>
+                </div>
+                <button type="button" class="btn-node-exec" id="btnRunMlflow">Run MLflow Eval</button>
+              </div>
+            </div>
+
+            <!-- Node Inspector + Live Execution Terminal Split -->
+            <div class="dag-bottom-panels">
+              <div class="inspector-box">
+                <div class="term-head">
+                  <span>CELL TELEMETRY // <strong id="inspectedNodeTitle">EDGE_SQLITE &amp; REDIS</strong></span>
+                  <span class="mono-dim">AUTO-REFRESH 4s</span>
+                </div>
+                <pre class="inspector-pre" id="archLiveJson">Connecting to local telemetry daemon...</pre>
+              </div>
+              <div class="terminal-box">
+                <div class="term-head">
+                  <span>EXECUTION OUTPUT</span>
+                  <span class="mono-dim">STDOUT / GCP SDK</span>
+                </div>
+                <pre class="terminal-pre" id="archActionConsole">[SYSTEM] Ready. Select any pipeline action above to inspect live execution logs.</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- VIEW 4: ENGINEERING BENCHMARK & ALGORITHM SELECTION SPEC -->
+        <div id="viewBenchContainer" class="spec-stage" style="display:none;">
+          <div class="spec-container">
+            <div class="spec-header">
+              <h2>Multi-Object Tracking Architecture Tradeoff Matrix</h2>
+              <p>Empirical decision guide for industrial multi-camera deployments (Occlusion Resilience vs. Compute Cost vs. Re-ID).</p>
+            </div>
+
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th>Criterion</th>
+                  <th>ByteTrack <span class="spec-pill">DEFAULT</span></th>
+                  <th>DeepSORT</th>
+                  <th>SORT</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Association Strategy</td>
+                  <td>2-Stage IoU: High-score <code>D_high</code> first, then unmatched tracks vs. low-score <code>D_low</code></td>
+                  <td>Cascaded Mahalanobis motion gate + 24-D/CNN Appearance Cosine Distance</td>
+                  <td>Single-stage Hungarian / Greedy IoU on <code>D_high</code> only</td>
+                </tr>
+                <tr>
+                  <td>Partial Occlusion Retention</td>
+                  <td class="cell-strong">Superior — retains tracks when occlusion drops detector score to 0.15–0.40</td>
+                  <td>Moderate — drops frame during low-score dip, re-links via Re-ID afterward</td>
+                  <td class="cell-weak">Fragile — discards occluded box and spawns new Track ID upon exit</td>
+                </tr>
+                <tr>
+                  <td>Full Long-Horizon Occlusion</td>
+                  <td>Linear Kalman velocity coasting</td>
+                  <td class="cell-strong">Superior — Appearance Vector DB re-identifies object across non-linear jumps</td>
+                  <td class="cell-weak">High ID-switch rate</td>
+                </tr>
+                <tr>
+                  <td>Compute / Latency Cost</td>
+                  <td class="cell-strong">~0.4 ms/frame CPU (zero auxiliary neural net)</td>
+                  <td>~4–12 ms/frame (requires crop feature extraction + vector search)</td>
+                  <td class="cell-strong">~0.2 ms/frame CPU</td>
+                </tr>
+                <tr>
+                  <td>Recommended Plant Use-Case</td>
+                  <td><strong>90% of production feeds:</strong> gates, assembly lines, crowded walkways at ≥15 FPS</td>
+                  <td>Low-FPS edge feeds (5 Hz) or multi-second blind-spot re-entry &amp; cross-camera lookup</td>
+                  <td>Unoccluded overhead conveyor belts on ultra-constrained hardware</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+
+      <!-- RIGHT PANE: Real-Time Sparkline, Object Table, Cloud Sync Ledger -->
+      <aside class="pane-right">
+        <!-- Section: Throughput & Telemetry -->
+        <div class="pane-section">
+          <div class="sec-head">
+            <span class="sec-title" id="telemetryScopeTitle">CLUSTER TELEMETRY</span>
+            <span class="sec-meta mono-accent" id="metricFps">20.0 HZ</span>
+          </div>
+
+          <div class="kpi-strip">
+            <div class="kpi-cell">
+              <span class="kpi-lbl">ACTIVE</span>
+              <strong class="kpi-num" id="metricActiveTracks">0</strong>
+            </div>
+            <div class="kpi-cell">
+              <span class="kpi-lbl">TOTAL IDS</span>
+              <strong class="kpi-num" id="metricTotalIds">0</strong>
+            </div>
+            <div class="kpi-cell">
+              <span class="kpi-lbl">D_LOW SAVES</span>
+              <strong class="kpi-num kpi-emerald" id="metricLowRescues">0</strong>
+            </div>
+            <div class="kpi-cell">
+              <span class="kpi-lbl">REDIS OPS</span>
+              <strong class="kpi-num" id="metricRedisWrites">0</strong>
+            </div>
+          </div>
+
+          <div class="sparkline-wrap">
+            <div class="spark-header">
+              <span>TRACK DENSITY &amp; THROUGHPUT (60s)</span>
+              <span id="sparkPeakLabel">PEAK: 0</span>
+            </div>
+            <canvas id="telemetrySparkline" width="264" height="52"></canvas>
+          </div>
+        </div>
+
+        <!-- Section: Live Tracked Entity Ledger -->
+        <div class="pane-section pane-section-grow">
+          <div class="sec-head">
+            <span class="sec-title">ACTIVE ENTITY REGISTRY</span>
+            <span class="sec-meta" id="activeCountPill">0 LIVE</span>
+          </div>
+          <div class="entity-table-head">
+            <span>ID</span>
+            <span>CLASS / STREAM</span>
+            <span>STAGE</span>
+            <span style="text-align:right;">CONF</span>
+          </div>
+          <div class="entity-ledger" id="activeTrackList"></div>
+        </div>
+
+        <!-- Section: Pipeline Ledger -->
+        <div class="pane-section">
+          <div class="sec-head">
+            <span class="sec-title">PIPELINE LEDGER</span>
+            <span class="sec-meta">₹0 QUOTA</span>
+          </div>
+          <div class="ledger-rows">
+            <div class="ledger-row">
+              <span>Edge SQLite Buffer</span>
+              <strong id="quickSqliteCount">0</strong>
+            </div>
+            <div class="ledger-row">
+              <span>Vector DB Embeddings</span>
+              <strong id="quickVectorCount">0</strong>
+            </div>
+            <div class="ledger-row">
+              <span>BigQuery Batch Queue</span>
+              <strong id="quickBqQueue">0 rows</strong>
+            </div>
+          </div>
+          <button type="button" class="btn-ledger-action" id="btnQuickFlushBq">
+            Commit Batch Queue &rarr; BigQuery
+          </button>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- 4-Camera RTSP Stream Configuration Modal -->
+  <div class="modal-backdrop" id="rtspModal" style="display:none;">
+    <div class="rtsp-modal-panel">
+      <div class="rtsp-modal-head">
+        <div>
+          <h3>BIND MOBILE / IP RTSP STREAMS (OPENCV FFMPEG ENGINE)</h3>
+          <p>Enter <code>rtsp://&lt;phone-ip&gt;:&lt;port&gt;/...</code> or <code>http://&lt;phone-ip&gt;:8080/video</code> on the same Wi-Fi / Hotspot.</p>
+        </div>
+        <button type="button" class="btn-stage" id="btnCloseRtspModal">CLOSE &times;</button>
+      </div>
+
+      <div class="rtsp-rows">
+        <div class="rtsp-row">
+          <span class="rtsp-cam-lbl">CAM-01</span>
+          <input type="text" class="rtsp-input" id="rtsp-url-cam-01" value="rtsp://192.168.11.18:8554/live" placeholder="rtsp://192.168.11.18:8554/live" />
+          <span class="rtsp-state" id="rtsp-state-cam-01">SYNTH</span>
+          <button type="button" class="btn-stage btn-rtsp-bind" data-rtsp-cam="cam-01">CONNECT</button>
+          <button type="button" class="btn-stage btn-rtsp-drop" data-drop-cam="cam-01">DROP</button>
+        </div>
+
+        <div class="rtsp-row">
+          <span class="rtsp-cam-lbl">CAM-02</span>
+          <input type="text" class="rtsp-input" id="rtsp-url-cam-02" placeholder="rtsp://192.168.1.102:8554/live" />
+          <span class="rtsp-state" id="rtsp-state-cam-02">SYNTH</span>
+          <button type="button" class="btn-stage btn-rtsp-bind" data-rtsp-cam="cam-02">CONNECT</button>
+          <button type="button" class="btn-stage btn-rtsp-drop" data-drop-cam="cam-02">DROP</button>
+        </div>
+
+        <div class="rtsp-row">
+          <span class="rtsp-cam-lbl">CAM-03</span>
+          <input type="text" class="rtsp-input" id="rtsp-url-cam-03" placeholder="rtsp://192.168.1.103:8554/live" />
+          <span class="rtsp-state" id="rtsp-state-cam-03">SYNTH</span>
+          <button type="button" class="btn-stage btn-rtsp-bind" data-rtsp-cam="cam-03">CONNECT</button>
+          <button type="button" class="btn-stage btn-rtsp-drop" data-drop-cam="cam-03">DROP</button>
+        </div>
+
+        <div class="rtsp-row">
+          <span class="rtsp-cam-lbl">CAM-04</span>
+          <input type="text" class="rtsp-input" id="rtsp-url-cam-04" placeholder="rtsp://192.168.1.104:8554/live" />
+          <span class="rtsp-state" id="rtsp-state-cam-04">SYNTH</span>
+          <button type="button" class="btn-stage btn-rtsp-bind" data-rtsp-cam="cam-04">CONNECT</button>
+          <button type="button" class="btn-stage btn-rtsp-drop" data-drop-cam="cam-04">DROP</button>
+        </div>
+      </div>
+
+      <div class="rtsp-modal-foot">
+        <span class="mono-dim">Tip: Android (IP Webcam / RTSP Camera Server) &middot; iOS (Larix Broadcaster + MediaMTX or IP Cam)</span>
+        <button type="button" class="btn-stage btn-stage-primary" id="btnConnectAllRtsp">CONNECT ALL ENTERED</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack"></div>
+
+  <script src="trackers.js?v=6"></script>
+  <script src="app.js?v=6"></script>
+</body>
+</html>
